@@ -1,0 +1,686 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sword Slasher - Mini Game</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: 'Arial', sans-serif;
+        }
+
+        .game-container {
+            position: relative;
+            width: 800px;
+            height: 600px;
+            background: #1a1a2e;
+            border: 3px solid #16c784;
+            box-shadow: 0 0 20px rgba(22, 199, 132, 0.5);
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Screen overlays */
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0, 0, 0, 0.9);
+            z-index: 100;
+            flex-direction: column;
+        }
+
+        .screen.active {
+            display: flex;
+        }
+
+        .screen h1 {
+            color: #16c784;
+            font-size: 4em;
+            margin-bottom: 30px;
+            text-shadow: 0 0 10px rgba(22, 199, 132, 0.8);
+        }
+
+        .screen h2 {
+            color: #16c784;
+            font-size: 2.5em;
+            margin-bottom: 20px;
+        }
+
+        .screen p {
+            color: #fff;
+            font-size: 1.2em;
+            margin-bottom: 10px;
+        }
+
+        .button {
+            padding: 15px 40px;
+            font-size: 1.2em;
+            background: #16c784;
+            color: #1a1a2e;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            margin-top: 20px;
+            font-weight: bold;
+            transition: all 0.3s ease;
+        }
+
+        .button:hover {
+            background: #0fb372;
+            transform: scale(1.05);
+            box-shadow: 0 0 15px rgba(22, 199, 132, 0.6);
+        }
+
+        .button:active {
+            transform: scale(0.95);
+        }
+
+        .instructions {
+            color: #aaa;
+            font-size: 0.9em;
+            margin-top: 30px;
+            text-align: center;
+            line-height: 1.6;
+        }
+
+        .score-text {
+            color: #16c784;
+            font-size: 2em;
+            margin-bottom: 20px;
+        }
+
+        /* Game UI (displayed on canvas) */
+        .game-ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #16c784;
+            font-size: 18px;
+            font-weight: bold;
+            z-index: 10;
+            text-shadow: 0 0 5px rgba(22, 199, 132, 0.8);
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+
+        <!-- Home Screen -->
+        <div class="screen active" id="homeScreen">
+            <h1>⚔ SWORD SLASHER ⚔</h1>
+            <p>Defeat the enemies and survive!</p>
+            <button class="button" onclick="startGame()">Start Game</button>
+            <div class="instructions">
+                <p><strong>Controls:</strong></p>
+                <p>↑ ↓ ← → or W A S D - Move</p>
+                <p>SPACE - Attack with sword</p>
+            </div>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div class="screen" id="gameOverScreen">
+            <h2>GAME OVER</h2>
+            <p class="score-text">Final Score: <span id="finalScore">0</span></p>
+            <button class="button" onclick="startGame()">Play Again</button>
+        </div>
+    </div>
+
+    <script>
+        // ===========================
+        // GAME CONFIGURATION
+        // ===========================
+        const CANVAS_WIDTH = 800;
+        const CANVAS_HEIGHT = 600;
+        const PLAYER_SIZE = 20;
+        const ENEMY_SIZE = 18;
+        const ENEMY_SPEED = 1;
+        const SPAWN_RATE = 0.02;
+        const PLAYER_HEALTH = 100;
+        const SWORD_RANGE = 40;
+        const SWORD_COOLDOWN = 400; // milliseconds
+        const SWORD_DAMAGE = 30;
+        const ENEMY_DAMAGE = 10;
+
+        // ===========================
+        // GAME STATE
+        // ===========================
+        let gameState = {
+            isRunning: false,
+            isPaused: false,
+            score: 0,
+            wave: 1,
+            gameTime: 0
+        };
+
+        // ===========================
+        // PLAYER OBJECT
+        // ===========================
+        let player = {
+            x: CANVAS_WIDTH / 2,
+            y: CANVAS_HEIGHT / 2,
+            width: PLAYER_SIZE,
+            height: PLAYER_SIZE,
+            health: PLAYER_HEALTH,
+            maxHealth: PLAYER_HEALTH,
+            speed: 3,
+            velocityX: 0,
+            velocityY: 0,
+            lastAttackTime: 0,
+            attackCooldown: SWORD_COOLDOWN,
+            isAttacking: false,
+            attackDuration: 0,
+            attackAngle: 0
+        };
+
+        // ===========================
+        // ARRAYS FOR GAME OBJECTS
+        // ===========================
+        let enemies = [];
+        let particles = [];
+
+        // ===========================
+        // INPUT HANDLING
+        // ===========================
+        const keys = {};
+
+        window.addEventListener('keydown', (e) => {
+            keys[e.key.toLowerCase()] = true;
+
+            // Attack with space
+            if (e.key === ' ') {
+                e.preventDefault();
+                performAttack();
+            }
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key.toLowerCase()] = false;
+        });
+
+        // ===========================
+        // GAME INITIALIZATION
+        // ===========================
+        function startGame() {
+            document.getElementById('homeScreen').classList.remove('active');
+            document.getElementById('gameOverScreen').classList.remove('active');
+
+            gameState = {
+                isRunning: true,
+                isPaused: false,
+                score: 0,
+                wave: 1,
+                gameTime: 0
+            };
+
+            player = {
+                x: CANVAS_WIDTH / 2,
+                y: CANVAS_HEIGHT / 2,
+                width: PLAYER_SIZE,
+                height: PLAYER_SIZE,
+                health: PLAYER_HEALTH,
+                maxHealth: PLAYER_HEALTH,
+                speed: 3,
+                velocityX: 0,
+                velocityY: 0,
+                lastAttackTime: 0,
+                attackCooldown: SWORD_COOLDOWN,
+                isAttacking: false,
+                attackDuration: 0,
+                attackAngle: 0
+            };
+
+            enemies = [];
+            particles = [];
+
+            gameLoop();
+        }
+
+        // ===========================
+        // GAME OVER LOGIC
+        // ===========================
+        function endGame() {
+            gameState.isRunning = false;
+            document.getElementById('finalScore').textContent = gameState.score;
+            document.getElementById('gameOverScreen').classList.add('active');
+        }
+
+        // ===========================
+        // PLAYER MOVEMENT
+        // ===========================
+        function updatePlayerMovement() {
+            player.velocityX = 0;
+            player.velocityY = 0;
+
+            if (keys['arrowup'] || keys['w']) player.velocityY = -player.speed;
+            if (keys['arrowdown'] || keys['s']) player.velocityY = player.speed;
+            if (keys['arrowleft'] || keys['a']) player.velocityX = -player.speed;
+            if (keys['arrowright'] || keys['d']) player.velocityX = player.speed;
+
+            // Apply diagonal movement smoothing
+            if (player.velocityX !== 0 && player.velocityY !== 0) {
+                player.velocityX *= 0.7;
+                player.velocityY *= 0.7;
+            }
+
+            // Update position
+            player.x += player.velocityX;
+            player.y += player.velocityY;
+
+            // Boundary collision
+            player.x = Math.max(0, Math.min(CANVAS_WIDTH - player.width, player.x));
+            player.y = Math.max(0, Math.min(CANVAS_HEIGHT - player.height, player.y));
+        }
+
+        // ===========================
+        // ATTACK LOGIC
+        // ===========================
+        function performAttack() {
+            const now = Date.now();
+            if (now - player.lastAttackTime < player.attackCooldown) return;
+
+            player.lastAttackTime = now;
+            player.isAttacking = true;
+            player.attackDuration = 150; // milliseconds
+            player.attackAngle = Math.random() * Math.PI * 2;
+
+            // Check for enemy hits
+            checkSwordHits();
+
+            // Create attack particles
+            createAttackParticles();
+        }
+
+        function checkSwordHits() {
+            const swordRange = SWORD_RANGE;
+            
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const enemy = enemies[i];
+                const dx = enemy.x - player.x;
+                const dy = enemy.y - player.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                if (distance < swordRange + ENEMY_SIZE) {
+                    enemy.health -= SWORD_DAMAGE;
+                    
+                    // Knockback
+                    const angle = Math.atan2(dy, dx);
+                    enemy.velocityX = Math.cos(angle) * 3;
+                    enemy.velocityY = Math.sin(angle) * 3;
+
+                    // Create hit effect
+                    createHitParticles(enemy.x, enemy.y);
+
+                    if (enemy.health <= 0) {
+                        enemies.splice(i, 1);
+                        gameState.score += 10;
+                        
+                        // Increase difficulty every 3 enemies killed
+                        if (gameState.score % 30 === 0) {
+                            gameState.wave++;
+                            spawnRate = SPAWN_RATE + (gameState.wave - 1) * 0.005;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ===========================
+        // ENEMY SPAWNING
+        // ===========================
+        let spawnRate = SPAWN_RATE;
+
+        function spawnEnemies() {
+            if (Math.random() < spawnRate) {
+                const side = Math.floor(Math.random() * 4);
+                let x, y;
+
+                switch (side) {
+                    case 0: // top
+                        x = Math.random() * CANVAS_WIDTH;
+                        y = -ENEMY_SIZE;
+                        break;
+                    case 1: // bottom
+                        x = Math.random() * CANVAS_WIDTH;
+                        y = CANVAS_HEIGHT;
+                        break;
+                    case 2: // left
+                        x = -ENEMY_SIZE;
+                        y = Math.random() * CANVAS_HEIGHT;
+                        break;
+                    case 3: // right
+                        x = CANVAS_WIDTH;
+                        y = Math.random() * CANVAS_HEIGHT;
+                        break;
+                }
+
+                enemies.push({
+                    x: x,
+                    y: y,
+                    width: ENEMY_SIZE,
+                    height: ENEMY_SIZE,
+                    health: 50,
+                    maxHealth: 50,
+                    speed: ENEMY_SPEED + (gameState.wave - 1) * 0.2,
+                    velocityX: 0,
+                    velocityY: 0,
+                    type: 'melee' // Type of enemy
+                });
+            }
+        }
+
+        // ===========================
+        // ENEMY UPDATE
+        // ===========================
+        function updateEnemies() {
+            for (let i = enemies.length - 1; i >= 0; i--) {
+                const enemy = enemies[i];
+
+                // Move towards player
+                const dx = player.x - enemy.x;
+                const dy = player.y - enemy.y;
+                const distance = Math.sqrt(dx * dx + dy * dy);
+
+                if (distance > 0) {
+                    const dirX = dx / distance;
+                    const dirY = dy / distance;
+                    enemy.velocityX += dirX * 0.3;
+                    enemy.velocityY += dirY * 0.3;
+
+                    // Limit speed
+                    const speed = Math.sqrt(enemy.velocityX ** 2 + enemy.velocityY ** 2);
+                    if (speed > enemy.speed) {
+                        enemy.velocityX = (enemy.velocityX / speed) * enemy.speed;
+                        enemy.velocityY = (enemy.velocityY / speed) * enemy.speed;
+                    }
+                }
+
+                // Apply velocity
+                enemy.x += enemy.velocityX;
+                enemy.y += enemy.velocityY;
+
+                // Apply damping
+                enemy.velocityX *= 0.98;
+                enemy.velocityY *= 0.98;
+
+                // Boundary wrapping
+                if (enemy.x < -ENEMY_SIZE * 2) enemy.x = CANVAS_WIDTH + ENEMY_SIZE;
+                if (enemy.x > CANVAS_WIDTH + ENEMY_SIZE * 2) enemy.x = -ENEMY_SIZE;
+                if (enemy.y < -ENEMY_SIZE * 2) enemy.y = CANVAS_HEIGHT + ENEMY_SIZE;
+                if (enemy.y > CANVAS_HEIGHT + ENEMY_SIZE * 2) enemy.y = -ENEMY_SIZE;
+
+                // Check collision with player
+                if (checkCollision(player, enemy)) {
+                    player.health -= ENEMY_DAMAGE;
+                    // Push enemy away
+                    enemy.velocityX *= -0.5;
+                    enemy.velocityY *= -0.5;
+
+                    if (player.health <= 0) {
+                        endGame();
+                    }
+                }
+
+                // Remove if out of bounds for too long
+                if (enemy.x < -ENEMY_SIZE * 3 || enemy.x > CANVAS_WIDTH + ENEMY_SIZE * 3 ||
+                    enemy.y < -ENEMY_SIZE * 3 || enemy.y > CANVAS_HEIGHT + ENEMY_SIZE * 3) {
+                    if (Math.random() < 0.05) {
+                        enemies.splice(i, 1);
+                    }
+                }
+            }
+        }
+
+        // ===========================
+        // COLLISION DETECTION
+        // ===========================
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width &&
+                   rect1.x + rect1.width > rect2.x &&
+                   rect1.y < rect2.y + rect2.height &&
+                   rect1.y + rect1.height > rect2.y;
+        }
+
+        // ===========================
+        // PARTICLE EFFECTS
+        // ===========================
+        function createAttackParticles() {
+            const particleCount = 8;
+            for (let i = 0; i < particleCount; i++) {
+                const angle = (Math.PI * 2 * i) / particleCount;
+                particles.push({
+                    x: player.x + Math.cos(angle) * SWORD_RANGE * 0.5,
+                    y: player.y + Math.sin(angle) * SWORD_RANGE * 0.5,
+                    velocityX: Math.cos(angle) * 3,
+                    velocityY: Math.sin(angle) * 3,
+                    lifetime: 300,
+                    maxLifetime: 300,
+                    color: '#16c784',
+                    size: 3
+                });
+            }
+        }
+
+        function createHitParticles(x, y) {
+            const particleCount = 6;
+            for (let i = 0; i < particleCount; i++) {
+                const angle = (Math.PI * 2 * i) / particleCount;
+                particles.push({
+                    x: x,
+                    y: y,
+                    velocityX: Math.cos(angle) * 4,
+                    velocityY: Math.sin(angle) * 4,
+                    lifetime: 250,
+                    maxLifetime: 250,
+                    color: '#ff6b6b',
+                    size: 4
+                });
+            }
+        }
+
+        function updateParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.velocityX;
+                p.y += p.velocityY;
+                p.lifetime -= 16;
+                p.velocityX *= 0.98;
+                p.velocityY *= 0.98;
+
+                if (p.lifetime <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        // ===========================
+        // RENDERING
+        // ===========================
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function drawPlayer() {
+            // Draw player body
+            ctx.fillStyle = '#2196F3';
+            ctx.fillRect(player.x - player.width / 2, player.y - player.height / 2, player.width, player.height);
+
+            // Draw player outline
+            ctx.strokeStyle = '#64B5F6';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(player.x - player.width / 2, player.y - player.height / 2, player.width, player.height);
+
+            // Draw health bar above player
+            const barWidth = player.width + 10;
+            const barHeight = 4;
+            ctx.fillStyle = '#333';
+            ctx.fillRect(player.x - barWidth / 2, player.y - player.height / 2 - 15, barWidth, barHeight);
+
+            ctx.fillStyle = '#16c784';
+            const healthPercent = player.health / player.maxHealth;
+            ctx.fillRect(player.x - barWidth / 2, player.y - player.height / 2 - 15, barWidth * healthPercent, barHeight);
+
+            // Draw sword attack animation
+            if (player.isAttacking) {
+                player.attackDuration -= 16;
+                if (player.attackDuration <= 0) {
+                    player.isAttacking = false;
+                }
+
+                drawSwordAttack();
+            }
+        }
+
+        function drawSwordAttack() {
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            ctx.rotate(player.attackAngle);
+
+            // Draw sword slash
+            ctx.fillStyle = 'rgba(255, 215, 0, 0.6)';
+            ctx.beginPath();
+            ctx.arc(0, 0, SWORD_RANGE, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Draw sword arc
+            ctx.strokeStyle = '#FFD700';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(0, 0, SWORD_RANGE, -Math.PI / 4, Math.PI / 4, false);
+            ctx.stroke();
+
+            ctx.restore();
+        }
+
+        function drawEnemies() {
+            enemies.forEach(enemy => {
+                // Draw enemy
+                ctx.fillStyle = '#ff6b6b';
+                ctx.fillRect(enemy.x - enemy.width / 2, enemy.y - enemy.height / 2, enemy.width, enemy.height);
+
+                // Draw enemy outline
+                ctx.strokeStyle = '#ff4444';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(enemy.x - enemy.width / 2, enemy.y - enemy.height / 2, enemy.width, enemy.height);
+
+                // Draw health bar
+                const barWidth = enemy.width + 4;
+                const barHeight = 3;
+                ctx.fillStyle = '#333';
+                ctx.fillRect(enemy.x - barWidth / 2, enemy.y - enemy.height / 2 - 10, barWidth, barHeight);
+
+                ctx.fillStyle = '#16c784';
+                const healthPercent = enemy.health / enemy.maxHealth;
+                ctx.fillRect(enemy.x - barWidth / 2, enemy.y - enemy.height / 2 - 10, barWidth * healthPercent, barHeight);
+            });
+        }
+
+        function drawParticles() {
+            particles.forEach(p => {
+                const alpha = p.lifetime / p.maxLifetime;
+                ctx.fillStyle = p.color.replace(')', `, ${alpha})`).replace('rgb', 'rgba');
+                ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+            });
+        }
+
+        function drawUI() {
+            // Score
+            ctx.fillStyle = '#16c784';
+            ctx.font = 'bold 20px Arial';
+            ctx.fillText(`Score: ${gameState.score}`, 20, 30);
+
+            // Health
+            ctx.fillText(`Health: ${Math.max(0, Math.floor(player.health))}`, 20, 60);
+
+            // Wave
+            ctx.fillText(`Wave: ${gameState.wave}`, 20, 90);
+
+            // Attack cooldown indicator
+            const now = Date.now();
+            const cooldownPercent = Math.max(0, (player.attackCooldown - (now - player.lastAttackTime)) / player.attackCooldown);
+            
+            ctx.fillStyle = 'rgba(22, 199, 132, 0.3)';
+            ctx.fillRect(CANVAS_WIDTH - 110, 15, 100, 20);
+            ctx.fillStyle = '#16c784';
+            ctx.fillRect(CANVAS_WIDTH - 110, 15, 100 * cooldownPercent, 20);
+            ctx.strokeStyle = '#16c784';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(CANVAS_WIDTH - 110, 15, 100, 20);
+            ctx.fillText('Attack', CANVAS_WIDTH - 105, 30);
+        }
+
+        function render() {
+            // Clear canvas
+            ctx.fillStyle = '#1a1a2e';
+            ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+            // Draw grid background (optional)
+            ctx.strokeStyle = 'rgba(22, 199, 132, 0.05)';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < CANVAS_WIDTH; i += 50) {
+                ctx.beginPath();
+                ctx.moveTo(i, 0);
+                ctx.lineTo(i, CANVAS_HEIGHT);
+                ctx.stroke();
+            }
+            for (let i = 0; i < CANVAS_HEIGHT; i += 50) {
+                ctx.beginPath();
+                ctx.moveTo(0, i);
+                ctx.lineTo(CANVAS_WIDTH, i);
+                ctx.stroke();
+            }
+
+            // Draw game objects
+            drawEnemies();
+            drawParticles();
+            drawPlayer();
+            drawUI();
+        }
+
+        // ===========================
+        // GAME LOOP
+        // ===========================
+        function gameLoop() {
+            if (!gameState.isRunning) {
+                render();
+                return;
+            }
+
+            // Update
+            updatePlayerMovement();
+            spawnEnemies();
+            updateEnemies();
+            updateParticles();
+
+            // Render
+            render();
+
+            // Continue loop
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start with home screen
+        // gameLoop is called from startGame()
+    </script>
+</body>
+</html>
